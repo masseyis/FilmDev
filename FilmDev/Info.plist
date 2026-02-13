@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSCameraUsageDescription</key>
+    <string>FilmDev needs camera access to capture film negatives.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>FilmDev needs photo library access to import negatives and save results.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>FilmDev needs permission to save converted photos to your camera roll.</string>
+</dict>
+</plist>
