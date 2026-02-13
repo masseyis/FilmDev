@@ -66,9 +66,12 @@ final class ScannerViewModel {
     
     /// Saves a single processed image to the camera roll.
     func saveToPhotos(_ processedImage: ProcessedImage) {
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+        let imageToSave = processedImage.displayImage
+        let imageId = processedImage.id
+        
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
-                Task { @MainActor in
+                Task { @MainActor [weak self] in
                     self?.errorMessage = "Photo library access denied. Please enable in Settings."
                     self?.showError = true
                 }
@@ -76,12 +79,12 @@ final class ScannerViewModel {
             }
             
             PHPhotoLibrary.shared().performChanges {
-                let request = PHAssetChangeRequest.creationRequestForAsset(from: processedImage.displayImage)
+                let request = PHAssetChangeRequest.creationRequestForAsset(from: imageToSave)
                 request.creationDate = Date()
             } completionHandler: { success, error in
-                Task { @MainActor in
+                Task { @MainActor [weak self] in
                     if success {
-                        if let idx = self?.processedImages.firstIndex(where: { $0.id == processedImage.id }) {
+                        if let idx = self?.processedImages.firstIndex(where: { $0.id == imageId }) {
                             self?.processedImages[idx].isSaved = true
                         }
                         self?.saveSuccessCount = 1
@@ -100,9 +103,13 @@ final class ScannerViewModel {
         let unsaved = processedImages.filter { !$0.isSaved }
         guard !unsaved.isEmpty else { return }
         
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+        // Capture images before leaving main actor
+        let imagesToSave = unsaved.map { ($0.id, $0.displayImage) }
+        let unsavedCount = unsaved.count
+        
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
-                Task { @MainActor in
+                Task { @MainActor [weak self] in
                     self?.errorMessage = "Photo library access denied. Please enable in Settings."
                     self?.showError = true
                 }
@@ -110,17 +117,17 @@ final class ScannerViewModel {
             }
             
             PHPhotoLibrary.shared().performChanges {
-                for item in unsaved {
-                    let request = PHAssetChangeRequest.creationRequestForAsset(from: item.displayImage)
+                for (_, image) in imagesToSave {
+                    let request = PHAssetChangeRequest.creationRequestForAsset(from: image)
                     request.creationDate = Date()
                 }
             } completionHandler: { success, error in
-                Task { @MainActor in
+                Task { @MainActor [weak self] in
                     if success {
                         for i in 0..<(self?.processedImages.count ?? 0) {
                             self?.processedImages[i].isSaved = true
                         }
-                        self?.saveSuccessCount = unsaved.count
+                        self?.saveSuccessCount = unsavedCount
                         self?.showSaveSuccess = true
                     } else {
                         self?.errorMessage = error?.localizedDescription ?? "Failed to save images."

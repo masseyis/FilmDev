@@ -1,5 +1,5 @@
 import SwiftUI
-import AVFoundation
+@preconcurrency import AVFoundation
 import MetalKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
@@ -36,6 +36,7 @@ private struct CameraPreviewContainer: UIViewControllerRepresentable {
         Coordinator(parent: self)
     }
     
+    @MainActor
     class Coordinator: NSObject, CameraViewControllerDelegate {
         let parent: CameraPreviewContainer
         
@@ -56,6 +57,7 @@ private struct CameraPreviewContainer: UIViewControllerRepresentable {
 
 // MARK: - Camera ViewController
 
+@MainActor
 protocol CameraViewControllerDelegate: AnyObject {
     func didCapture(image: UIImage)
     func didCancel()
@@ -176,8 +178,9 @@ class CameraViewController: UIViewController {
             }
         }
         
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.captureSession.startRunning()
+        let session = captureSession
+        DispatchQueue.global(qos: .userInitiated).async {
+            session.startRunning()
         }
     }
     
