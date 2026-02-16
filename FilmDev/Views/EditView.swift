@@ -130,7 +130,7 @@ struct EditView: View {
                         .frame(width: fitSize.width, height: fitSize.height)
                         .position(x: availableSize.width / 2, y: availableSize.height / 2)
                     
-                    QuadOverlayView(quad: $editQuad, imageSize: item.originalImage.size)
+                    QuadOverlayView(quad: $editQuad, image: item.originalImage, imageSize: item.originalImage.size)
                         .frame(width: fitSize.width, height: fitSize.height)
                         .offset(x: offset.x - (availableSize.width - fitSize.width) / 2,
                                 y: offset.y - (availableSize.height - fitSize.height) / 2)

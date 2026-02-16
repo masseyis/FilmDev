@@ -19,6 +19,11 @@ struct Quad: Equatable {
         bottomRight = observation.bottomRight
     }
     
+    var topCurveOffset: CGPoint = .zero
+    var bottomCurveOffset: CGPoint = .zero
+    var leftCurveOffset: CGPoint = .zero
+    var rightCurveOffset: CGPoint = .zero
+    
     /// Creates a Quad from explicit corner points (normalized 0…1, bottom-left origin).
     init(topLeft: CGPoint, topRight: CGPoint, bottomLeft: CGPoint, bottomRight: CGPoint) {
         self.topLeft = topLeft
@@ -135,11 +140,64 @@ struct Quad: Equatable {
         func clamp(_ p: CGPoint) -> CGPoint {
             CGPoint(x: min(max(p.x, 0), 1), y: min(max(p.y, 0), 1))
         }
-        return Quad(
+        var q = Quad(
             topLeft: clamp(topLeft),
             topRight: clamp(topRight),
             bottomLeft: clamp(bottomLeft),
             bottomRight: clamp(bottomRight)
         )
+        // Keep curve offsets as-is (they are relative deltas)
+        q.topCurveOffset = topCurveOffset
+        q.bottomCurveOffset = bottomCurveOffset
+        q.leftCurveOffset = leftCurveOffset
+        q.rightCurveOffset = rightCurveOffset
+        return q
+    }
+    
+    // MARK: - Curvature Logic
+    
+    /// Returns the UI handle position (midpoint of the curve) for a given edge.
+    /// This is where the user drags.
+    func curveMidpoint(for edge: Edge) -> CGPoint {
+        let linearMid = midpoint(for: edge)
+        switch edge {
+        case .top: return CGPoint(x: linearMid.x + topCurveOffset.x, y: linearMid.y + topCurveOffset.y)
+        case .bottom: return CGPoint(x: linearMid.x + bottomCurveOffset.x, y: linearMid.y + bottomCurveOffset.y)
+        case .left: return CGPoint(x: linearMid.x + leftCurveOffset.x, y: linearMid.y + leftCurveOffset.y)
+        case .right: return CGPoint(x: linearMid.x + rightCurveOffset.x, y: linearMid.y + rightCurveOffset.y)
+        }
+    }
+    
+    /// Returns the Quadratic Bezier control point for the edge.
+    /// Derived from the curve midpoint (M) and endpoints (P0, P1).
+    /// C = 2*M - 0.5*(P0 + P1)
+    func controlPoint(for edge: Edge) -> CGPoint {
+        let linearMid = midpoint(for: edge)
+        let offset: CGPoint
+        switch edge {
+        case .top: offset = topCurveOffset
+        case .bottom: offset = bottomCurveOffset
+        case .left: offset = leftCurveOffset
+        case .right: offset = rightCurveOffset
+        }
+        
+        // M = linearMid + offset
+        // C = linearMid + 2*offset
+        return CGPoint(x: linearMid.x + 2 * offset.x, y: linearMid.y + 2 * offset.y)
+    }
+    
+    /// Updates the curve offset based on a new handle position.
+    func withCurveHandleMoved(_ edge: Edge, to newPoint: CGPoint) -> Quad {
+        let linearMid = midpoint(for: edge)
+        let newOffset = CGPoint(x: newPoint.x - linearMid.x, y: newPoint.y - linearMid.y)
+        
+        var q = self
+        switch edge {
+        case .top: q.topCurveOffset = newOffset
+        case .bottom: q.bottomCurveOffset = newOffset
+        case .left: q.leftCurveOffset = newOffset
+        case .right: q.rightCurveOffset = newOffset
+        }
+        return q
     }
 }

@@ -39,20 +39,26 @@ final class ScannerViewModel {
         totalToProcess = images.count
         processingStepDescription = ""
         
-        Task {
+        // Run heavy processing on background thread to avoid blocking UI (and priority inversion)
+        Task.detached(priority: .userInitiated) {
             for (index, image) in images.enumerated() {
-                currentProcessingIndex = index + 1
-                processingProgress = Double(index) / Double(images.count)
-                processingStepDescription = "Detecting edges…"
+                await MainActor.run {
+                    self.currentProcessingIndex = index + 1
+                    self.processingProgress = Double(index) / Double(images.count)
+                    self.processingStepDescription = "Detecting edges…"
+                }
                 
-                // Step 1: Normalize orientation
+                // Step 1: Normalize orientation (Heavy operation)
                 let normalised = image.normalised()
                 
                 // Step 2: Detect quad
                 let detectedQuad = await EdgeDetector.detect(normalised)
                 
                 // Step 3: Perspective-correct crop
-                processingStepDescription = "Cropping…"
+                await MainActor.run {
+                    self.processingStepDescription = "Cropping…"
+                }
+                
                 let cropped: PlatformImage
                 if let quad = detectedQuad {
                     cropped = EdgeDetector.crop(normalised, quad: quad)
@@ -61,16 +67,16 @@ final class ScannerViewModel {
                 }
                 
                 // Step 4: Compute levels
-                processingStepDescription = "Analysing levels…"
-                let levels = await Task.detached(priority: .userInitiated) {
-                    ImageProcessor.computeLevels(cropped)
-                }.value
+                await MainActor.run {
+                    self.processingStepDescription = "Analysing levels…"
+                }
+                let levels = ImageProcessor.computeLevels(cropped)
                 
                 // Step 5: Process negative with auto levels
-                processingStepDescription = "Inverting negative…"
-                let processed = await Task.detached(priority: .userInitiated) {
-                    ImageProcessor.processNegative(cropped, shadow: levels.shadow, highlight: levels.highlight)
-                }.value
+                await MainActor.run {
+                    self.processingStepDescription = "Inverting negative…"
+                }
+                let processed = ImageProcessor.processNegative(cropped, shadow: levels.shadow, highlight: levels.highlight)
                 
                 let result = ProcessedImage(
                     originalImage: normalised,
@@ -81,12 +87,17 @@ final class ScannerViewModel {
                     autoHighlight: levels.highlight,
                     processedImage: processed
                 )
-                processedImages.append(result)
+                
+                await MainActor.run {
+                    self.processedImages.append(result)
+                }
             }
             
-            processingProgress = 1.0
-            isProcessing = false
-            showingResults = true
+            await MainActor.run {
+                self.processingProgress = 1.0
+                self.isProcessing = false
+                self.showingResults = true
+            }
         }
     }
     

@@ -4,9 +4,17 @@ import SwiftUI
 /// Renders the quad outline on top of the original image with draggable handles.
 struct QuadOverlayView: View {
     @Binding var quad: Quad
+    let image: PlatformImage
     let imageSize: CGSize
     
-    // Handle size
+    // Interaction State
+    @State private var dragLocation: CGPoint? = nil
+    @State private var dragOffset: CGSize = .zero 
+    
+    // Magnifier Config
+    private let magnification: CGFloat = 2.0
+    private let loupeSize: CGFloat = 100
+    private let loupeOffset: CGFloat = -80 // Above finger
     private let cornerRadius: CGFloat = 14
     private let edgeRadius: CGFloat = 10
     
@@ -31,26 +39,41 @@ struct QuadOverlayView: View {
                                 .onChanged { value in
                                     let normalized = normalizedPosition(from: value.location, in: frame)
                                     quad = quad.withCorner(corner, at: normalized).clamped()
+                                    dragLocation = value.location
+                                }
+                                .onEnded { _ in
+                                    dragLocation = nil
                                 }
                         )
                 }
                 
-                // Edge midpoint handles
+                // Edge midpoint handles (Curve adjustment)
                 ForEach(Quad.Edge.allCases, id: \.self) { edge in
-                    let pos = viewPosition(for: quad.midpoint(for: edge), in: frame)
+                    let pos = viewPosition(for: quad.curveMidpoint(for: edge), in: frame)
                     edgeHandle(at: pos)
                         .gesture(
                             DragGesture(minimumDistance: 0)
                                 .onChanged { value in
-                                    let current = quad.midpoint(for: edge)
                                     let newPos = normalizedPosition(from: value.location, in: frame)
-                                    let delta = CGPoint(
-                                        x: newPos.x - current.x,
-                                        y: newPos.y - current.y
-                                    )
-                                    quad = quad.withEdgeMoved(edge, delta: delta).clamped()
+                                    quad = quad.withCurveHandleMoved(edge, to: newPos).clamped()
+                                    dragLocation = value.location
+                                }
+                                .onEnded { _ in
+                                    dragLocation = nil
                                 }
                         )
+                }
+                
+                // Magnifier Overlay
+                if let loc = dragLocation {
+                    MagnifierView(
+                        image: image,
+                        location: loc, // View coordinates
+                        viewSize: frame,
+                        magnification: magnification,
+                        size: loupeSize
+                    )
+                    .position(x: loc.x, y: loc.y + loupeOffset)
                 }
             }
         }
@@ -76,11 +99,18 @@ struct QuadOverlayView: View {
         let bl = viewPosition(for: quad.bottomLeft, in: size)
         let br = viewPosition(for: quad.bottomRight, in: size)
         
+        // Control points for the curves
+        let cTop = viewPosition(for: quad.controlPoint(for: .top), in: size)
+        let cBottom = viewPosition(for: quad.controlPoint(for: .bottom), in: size)
+        let cLeft = viewPosition(for: quad.controlPoint(for: .left), in: size)
+        let cRight = viewPosition(for: quad.controlPoint(for: .right), in: size)
+        
         var path = Path()
         path.move(to: tl)
-        path.addLine(to: tr)
-        path.addLine(to: br)
-        path.addLine(to: bl)
+        path.addQuadCurve(to: tr, control: cTop)
+        path.addQuadCurve(to: br, control: cRight)
+        path.addQuadCurve(to: bl, control: cBottom)
+        path.addQuadCurve(to: tl, control: cLeft)
         path.closeSubpath()
         return path
     }
@@ -92,16 +122,23 @@ struct QuadOverlayView: View {
             ctx.fill(Path(fullRect), with: .color(.black.opacity(0.5)))
             
             // Clear inside quad
+            // Clear inside quad
             let tl = viewPosition(for: quad.topLeft, in: canvasSize)
             let tr = viewPosition(for: quad.topRight, in: canvasSize)
             let bl = viewPosition(for: quad.bottomLeft, in: canvasSize)
             let br = viewPosition(for: quad.bottomRight, in: canvasSize)
             
+            let cTop = viewPosition(for: quad.controlPoint(for: .top), in: canvasSize)
+            let cBottom = viewPosition(for: quad.controlPoint(for: .bottom), in: canvasSize)
+            let cLeft = viewPosition(for: quad.controlPoint(for: .left), in: canvasSize)
+            let cRight = viewPosition(for: quad.controlPoint(for: .right), in: canvasSize)
+            
             var quadPath = Path()
             quadPath.move(to: tl)
-            quadPath.addLine(to: tr)
-            quadPath.addLine(to: br)
-            quadPath.addLine(to: bl)
+            quadPath.addQuadCurve(to: tr, control: cTop)
+            quadPath.addQuadCurve(to: br, control: cRight)
+            quadPath.addQuadCurve(to: bl, control: cBottom)
+            quadPath.addQuadCurve(to: tl, control: cLeft)
             quadPath.closeSubpath()
             
             ctx.blendMode = .destinationOut
@@ -132,5 +169,47 @@ struct QuadOverlayView: View {
             )
             .shadow(color: .black.opacity(0.3), radius: 3)
             .position(position)
+    }
+}
+
+// MARK: - Magnifier View
+
+struct MagnifierView: View {
+    let image: PlatformImage
+    let location: CGPoint // In view coordinates
+    let viewSize: CGSize
+    let magnification: CGFloat
+    let size: CGFloat
+    
+    var body: some View {
+        ZStack {
+            // Render the image scaled up
+            // We need to calculate which part of the image to show.
+            // location is in view coords.
+            // normalized location:
+            let u = location.x / viewSize.width
+            let v = location.y / viewSize.height
+            
+            Image(platformImage: image)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: viewSize.width * magnification, height: viewSize.height * magnification)
+                .offset(
+                    x: (viewSize.width / 2 - location.x) * magnification,
+                    y: (viewSize.height / 2 - location.y) * magnification
+                )
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            .overlay(
+                Circle().stroke(Color.white, lineWidth: 2)
+            )
+            .shadow(radius: 4)
+            
+            // Crosshair
+            Image(systemName: "plus")
+                .font(.system(size: 12, weight: .thin))
+                .foregroundStyle(.white.opacity(0.7))
+        }
+        .frame(width: size, height: size)
     }
 }

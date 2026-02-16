@@ -22,6 +22,7 @@
 		AA000013 /* QuadOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000014 /* QuadOverlayView.swift */; };
 		AA000014 /* EditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000015 /* EditView.swift */; };
 		AA000015 /* PlatformUtils.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000016 /* PlatformUtils.swift */; };
+		AA000017 /* CoonsPatchWarp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000017 /* CoonsPatchWarp.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -41,6 +42,7 @@
 		AB000014 /* QuadOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuadOverlayView.swift; sourceTree = "<group>"; };
 		AB000015 /* EditView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditView.swift; sourceTree = "<group>"; };
 		AB000016 /* PlatformUtils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformUtils.swift; sourceTree = "<group>"; };
+		AB000017 /* CoonsPatchWarp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoonsPatchWarp.swift; sourceTree = "<group>"; };
 		AC000001 /* FilmDev.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FilmDev.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -92,6 +94,7 @@
 				AB000003 /* EdgeDetector.swift */,
 				AB000004 /* ImageProcessor.swift */,
 				AB000016 /* PlatformUtils.swift */,
+				AB000017 /* CoonsPatchWarp.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -209,6 +212,7 @@
 				AA000013 /* QuadOverlayView.swift in Sources */,
 				AA000014 /* EditView.swift in Sources */,
 				AA000015 /* PlatformUtils.swift in Sources */,
+				AA000017 /* CoonsPatchWarp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
