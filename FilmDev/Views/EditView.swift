@@ -15,6 +15,15 @@ struct EditView: View {
     @State private var previewImage: UIImage?
     @State private var isProcessing = false
     
+    /// The cropped image for the current quad — cached to avoid re-cropping on every slider move.
+    @State private var cachedCrop: UIImage?
+    
+    /// Task handle for cancelling in-flight preview renders.
+    @State private var previewTask: Task<Void, Never>?
+    
+    /// Debounce task for slider changes.
+    @State private var debounceTask: Task<Void, Never>?
+    
     private var item: ProcessedImage? {
         viewModel.processedImages[safe: imageIndex]
     }
@@ -63,6 +72,10 @@ struct EditView: View {
             editQuad = item.activeQuad ?? item.detectedQuad ?? .fullFrame
             editShadow = Double(item.effectiveShadow)
             editHighlight = Double(item.effectiveHighlight)
+        }
+        .onDisappear {
+            previewTask?.cancel()
+            debounceTask?.cancel()
         }
     }
     
@@ -169,7 +182,7 @@ struct EditView: View {
                     }
                     Slider(value: $editShadow, in: 0...254, step: 1)
                         .tint(Color(white: 0.3))
-                        .onChange(of: editShadow) { _, _ in updateLevelsPreview() }
+                        .onChange(of: editShadow) { _, _ in debouncedLevelsPreview() }
                 }
                 
                 // Highlight slider
@@ -185,14 +198,13 @@ struct EditView: View {
                     }
                     Slider(value: $editHighlight, in: 1...255, step: 1)
                         .tint(Color(white: 0.8))
-                        .onChange(of: editHighlight) { _, _ in updateLevelsPreview() }
+                        .onChange(of: editHighlight) { _, _ in debouncedLevelsPreview() }
                 }
                 
                 // Reset
                 Button {
                     editShadow = Double(item.autoShadow)
                     editHighlight = Double(item.autoHighlight)
-                    updateLevelsPreview()
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.counterclockwise")
@@ -285,13 +297,19 @@ struct EditView: View {
         isProcessing = true
         let quad = editQuad
         
-        Task.detached(priority: .userInitiated) {
+        previewTask?.cancel()
+        previewTask = Task.detached(priority: .userInitiated) {
             let cropped = EdgeDetector.crop(item.originalImage, quad: quad)
+            
+            guard !Task.isCancelled else { return }
+            
             let levels = ImageProcessor.computeLevels(cropped)
             let processed = ImageProcessor.processNegative(cropped, shadow: levels.shadow, highlight: levels.highlight)
             
+            guard !Task.isCancelled else { return }
+            
             await MainActor.run {
-                // Update levels sliders to match auto-detected values for new crop
+                cachedCrop = cropped
                 editShadow = Double(levels.shadow)
                 editHighlight = Double(levels.highlight)
                 previewImage = processed
@@ -300,15 +318,27 @@ struct EditView: View {
         }
     }
     
+    /// Debounce slider changes — waits 150ms after the last change before rendering.
+    private func debouncedLevelsPreview() {
+        debounceTask?.cancel()
+        debounceTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 150_000_000) // 150ms
+            guard !Task.isCancelled else { return }
+            updateLevelsPreview()
+        }
+    }
+    
     private func updateLevelsPreview() {
-        guard let item else { return }
+        guard let crop = cachedCrop else { return }
         let shadow = Int(editShadow)
         let highlight = Int(editHighlight)
-        let quad = editQuad
         
-        Task.detached(priority: .userInitiated) {
-            let cropped = EdgeDetector.crop(item.originalImage, quad: quad)
-            let processed = ImageProcessor.processNegative(cropped, shadow: shadow, highlight: highlight)
+        previewTask?.cancel()
+        previewTask = Task.detached(priority: .userInitiated) {
+            // Uses the cached crop — no need to re-crop on every slider move
+            let processed = ImageProcessor.processNegative(crop, shadow: shadow, highlight: highlight)
+            
+            guard !Task.isCancelled else { return }
             
             await MainActor.run {
                 previewImage = processed
