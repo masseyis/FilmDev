@@ -3,12 +3,17 @@ import SwiftUI
 import MetalKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Camera capture view using AVFoundation for photographing film negatives.
 /// Supports a real-time inverted B&W preview so users can see the positive
 /// image while composing the shot.
 struct CameraView: View {
-    @Binding var capturedImage: UIImage?
+    @Binding var capturedImage: PlatformImage?
     @Environment(\.dismiss) private var dismiss
     
     var body: some View {
@@ -19,6 +24,7 @@ struct CameraView: View {
     }
 }
 
+#if os(iOS)
 /// Container that manages the AVCaptureSession and provides camera controls.
 private struct CameraPreviewContainer: UIViewControllerRepresentable {
     @Binding var capturedImage: UIImage?
@@ -55,7 +61,7 @@ private struct CameraPreviewContainer: UIViewControllerRepresentable {
     }
 }
 
-// MARK: - Camera ViewController
+// MARK: - iOS Camera ViewController
 
 @MainActor
 protocol CameraViewControllerDelegate: AnyObject {
@@ -155,12 +161,12 @@ class CameraViewController: UIViewController {
             captureSession.addInput(input)
         }
         
-        // Photo output (for full-quality capture)
+        // Photo output
         if captureSession.canAddOutput(photoOutput) {
             captureSession.addOutput(photoOutput)
         }
         
-        // Video data output (for live preview frames)
+        // Video data output
         videoDataOutput.setSampleBufferDelegate(self, queue: videoQueue)
         videoDataOutput.alwaysDiscardsLateVideoFrames = true
         videoDataOutput.videoSettings = [
@@ -171,7 +177,7 @@ class CameraViewController: UIViewController {
             captureSession.addOutput(videoDataOutput)
         }
         
-        // Set video orientation
+        // Portrait orientation
         if let connection = videoDataOutput.connection(with: .video) {
             if connection.isVideoRotationAngleSupported(90) {
                 connection.videoRotationAngle = 90
@@ -212,7 +218,7 @@ class CameraViewController: UIViewController {
         flashButton.addTarget(self, action: #selector(toggleFlash), for: .touchUpInside)
         view.addSubview(flashButton)
         
-        // Preview toggle button (inverted / normal)
+        // Preview toggle button
         previewToggle.translatesAutoresizingMaskIntoConstraints = false
         updatePreviewToggleAppearance()
         previewToggle.addTarget(self, action: #selector(togglePreviewMode), for: .touchUpInside)
@@ -272,11 +278,7 @@ class CameraViewController: UIViewController {
         label.textColor = isInvertedPreview
             ? UIColor.systemYellow.withAlphaComponent(0.8)
             : UIColor.white.withAlphaComponent(0.6)
-        label.font = .systemFont(ofSize: 11, weight: .bold)
-        label.textAlignment = .center
     }
-    
-    // MARK: - Actions
     
     @objc private func capturePhoto() {
         let settings = AVCapturePhotoSettings()
@@ -310,18 +312,13 @@ class CameraViewController: UIViewController {
             updateModeLabel(label)
         }
     }
-}
-
-// MARK: - Video Frame Processing
-
-extension CameraViewController: @preconcurrency AVCaptureVideoDataOutputSampleBufferDelegate {
-    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+    
+    // Shared logic helpers
+    func handleSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        
         var ciImage = CIImage(cvPixelBuffer: pixelBuffer)
         
         if isInvertedPreview {
-            // Apply inversion + desaturation for live B&W positive preview
             invertFilter.inputImage = ciImage
             if let inverted = invertFilter.outputImage {
                 desatFilter.setValue(inverted, forKey: kCIInputImageKey)
@@ -330,16 +327,18 @@ extension CameraViewController: @preconcurrency AVCaptureVideoDataOutputSampleBu
                 }
             }
         }
-        
         currentCIImage = ciImage
-        
         DispatchQueue.main.async { [weak self] in
             self?.metalView.draw()
         }
     }
 }
 
-// MARK: - Metal Rendering
+extension CameraViewController: @preconcurrency AVCaptureVideoDataOutputSampleBufferDelegate {
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        handleSampleBuffer(sampleBuffer)
+    }
+}
 
 extension CameraViewController: MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -347,14 +346,11 @@ extension CameraViewController: MTKViewDelegate {
     func draw(in view: MTKView) {
         guard let ciImage = currentCIImage,
               let currentDrawable = view.currentDrawable,
-              let commandBuffer = metalCommandQueue?.makeCommandBuffer() else {
-            return
-        }
+              let commandBuffer = metalCommandQueue?.makeCommandBuffer() else { return }
         
         let drawableSize = view.drawableSize
         let imageSize = ciImage.extent.size
         
-        // Scale to fill the drawable (aspect fill)
         let scaleX = drawableSize.width / imageSize.width
         let scaleY = drawableSize.height / imageSize.height
         let scale = max(scaleX, scaleY)
@@ -373,34 +369,236 @@ extension CameraViewController: MTKViewDelegate {
             height: Int(drawableSize.height),
             pixelFormat: view.colorPixelFormat,
             commandBuffer: commandBuffer,
-            mtlTextureProvider: { () -> MTLTexture in
-                return currentDrawable.texture
-            }
+            mtlTextureProvider: { currentDrawable.texture }
         )
         
-        do {
-            try ciContext.startTask(toRender: scaledImage, to: destination)
-        } catch {
-            return
-        }
-        
+        try? ciContext.startTask(toRender: scaledImage, to: destination)
         commandBuffer.present(currentDrawable)
         commandBuffer.commit()
     }
 }
 
-// MARK: - Photo Capture
-
 extension CameraViewController: AVCapturePhotoCaptureDelegate {
     nonisolated func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
-        guard let data = photo.fileDataRepresentation(),
-              let image = UIImage(data: data) else {
-            return
-        }
-        
+        guard let data = photo.fileDataRepresentation(), let image = UIImage(data: data) else { return }
         DispatchQueue.main.async { [weak self] in
             self?.captureSession.stopRunning()
             self?.delegate?.didCapture(image: image)
         }
     }
 }
+
+#else
+// MARK: - macOS Camera ViewController
+
+private struct CameraPreviewContainer: NSViewControllerRepresentable {
+    @Binding var capturedImage: NSImage?
+    let dismiss: DismissAction
+    
+    func makeNSViewController(context: Context) -> CameraViewController {
+        let vc = CameraViewController()
+        vc.delegate = context.coordinator
+        return vc
+    }
+    
+    func updateNSViewController(_ nsViewController: CameraViewController, context: Context) {}
+    
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+    
+    @MainActor
+    class Coordinator: NSObject, CameraViewControllerDelegate {
+        let parent: CameraPreviewContainer
+        
+        init(parent: CameraPreviewContainer) {
+            self.parent = parent
+        }
+        
+        func didCapture(image: NSImage) {
+            parent.capturedImage = image
+            parent.dismiss()
+        }
+        
+        func didCancel() {
+            parent.dismiss()
+        }
+    }
+}
+
+@MainActor
+protocol CameraViewControllerDelegate: AnyObject {
+    func didCapture(image: NSImage)
+    func didCancel()
+}
+
+class CameraViewController: NSViewController {
+    weak var delegate: CameraViewControllerDelegate?
+    
+    private let captureSession = AVCaptureSession()
+    private var photoOutput = AVCapturePhotoOutput()
+    private var videoDataOutput = AVCaptureVideoDataOutput()
+    
+    // Preview
+    private var metalView: MTKView!
+    private var metalDevice: MTLDevice!
+    private var metalCommandQueue: MTLCommandQueue!
+    private let ciContext: CIContext = {
+        guard let device = MTLCreateSystemDefaultDevice() else { return CIContext() }
+        return CIContext(mtlDevice: device)
+    }()
+    
+    private var currentCIImage: CIImage?
+    private var isInvertedPreview = true
+    private let invertFilter = CIFilter.colorInvert()
+    private let desatFilter: CIFilter = {
+        let f = CIFilter.colorControls()
+        f.saturation = 0
+        return f
+    }()
+    
+    private let videoQueue = DispatchQueue(label: "com.filmdev.videoProcessing", qos: .userInteractive)
+    
+    override func loadView() {
+        view = NSView()
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.black.cgColor
+    }
+    
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        setupMetal()
+        setupCamera()
+        setupUI()
+    }
+    
+    private func setupMetal() {
+        metalDevice = MTLCreateSystemDefaultDevice()
+        metalCommandQueue = metalDevice?.makeCommandQueue()
+        
+        metalView = MTKView(frame: view.bounds, device: metalDevice)
+        metalView.delegate = self
+        metalView.isPaused = true
+        metalView.enableSetNeedsDisplay = false
+        metalView.framebufferOnly = false
+        metalView.autoresizingMask = [.width, .height]
+        
+        view.addSubview(metalView)
+    }
+    
+    private func setupCamera() {
+        captureSession.sessionPreset = .photo
+        guard let camera = AVCaptureDevice.default(for: .video),
+              let input = try? AVCaptureDeviceInput(device: camera) else { return }
+        
+        if captureSession.canAddInput(input) { captureSession.addInput(input) }
+        if captureSession.canAddOutput(photoOutput) { captureSession.addOutput(photoOutput) }
+        
+        videoDataOutput.setSampleBufferDelegate(self, queue: videoQueue)
+        videoDataOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        if captureSession.canAddOutput(videoDataOutput) { captureSession.addOutput(videoDataOutput) }
+        
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self?.captureSession.startRunning()
+        }
+    }
+    
+    private func setupUI() {
+        let shutterButton = NSButton(title: "", target: self, action: #selector(capturePhoto))
+        shutterButton.bezelStyle = .circular
+        shutterButton.title = "Capture" // Temporary visual style
+        shutterButton.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(shutterButton)
+        
+        let cancelButton = NSButton(title: "Cancel", target: self, action: #selector(cancelTapped))
+        cancelButton.bezelStyle = .rounded
+        cancelButton.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(cancelButton)
+        
+        NSLayoutConstraint.activate([
+            shutterButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            shutterButton.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -30),
+            shutterButton.widthAnchor.constraint(equalToConstant: 80),
+            shutterButton.heightAnchor.constraint(equalToConstant: 40),
+            
+            cancelButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            cancelButton.centerYAnchor.constraint(equalTo: shutterButton.centerYAnchor),
+        ])
+    }
+    
+    @objc private func capturePhoto() {
+        let settings = AVCapturePhotoSettings()
+        photoOutput.capturePhoto(with: settings, delegate: self)
+    }
+    
+    @objc private func cancelTapped() {
+        captureSession.stopRunning()
+        delegate?.didCancel()
+    }
+}
+
+extension CameraViewController: @preconcurrency AVCaptureVideoDataOutputSampleBufferDelegate {
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        var ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+        
+        if isInvertedPreview {
+            invertFilter.inputImage = ciImage
+            if let inverted = invertFilter.outputImage {
+                desatFilter.setValue(inverted, forKey: kCIInputImageKey)
+                if let gray = desatFilter.outputImage { ciImage = gray }
+            }
+        }
+        currentCIImage = ciImage
+        DispatchQueue.main.async { [weak self] in self?.metalView.draw() }
+    }
+}
+
+extension CameraViewController: MTKViewDelegate {
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+    
+    func draw(in view: MTKView) {
+        guard let ciImage = currentCIImage,
+              let currentDrawable = view.currentDrawable,
+              let commandBuffer = metalCommandQueue?.makeCommandBuffer() else { return }
+        
+        let drawableSize = view.drawableSize
+        let imageSize = ciImage.extent.size
+        
+        let scaleX = drawableSize.width / imageSize.width
+        let scaleY = drawableSize.height / imageSize.height
+        let scale = max(scaleX, scaleY)
+        
+        let scaledWidth = imageSize.width * scale
+        let scaledHeight = imageSize.height * scale
+        let offsetX = (drawableSize.width - scaledWidth) / 2
+        let offsetY = (drawableSize.height - scaledHeight) / 2
+        
+        let scaledImage = ciImage
+            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            .transformed(by: CGAffineTransform(translationX: offsetX, y: offsetY))
+        
+        let destination = CIRenderDestination(
+            width: Int(drawableSize.width),
+            height: Int(drawableSize.height),
+            pixelFormat: view.colorPixelFormat,
+            commandBuffer: commandBuffer,
+            mtlTextureProvider: { currentDrawable.texture }
+        )
+        
+        try? ciContext.startTask(toRender: scaledImage, to: destination)
+        commandBuffer.present(currentDrawable)
+        commandBuffer.commit()
+    }
+}
+
+extension CameraViewController: AVCapturePhotoCaptureDelegate {
+    nonisolated func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        guard let data = photo.fileDataRepresentation(), let image = NSImage(data: data) else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.captureSession.stopRunning()
+            self?.delegate?.didCapture(image: image)
+        }
+    }
+}
+#endif

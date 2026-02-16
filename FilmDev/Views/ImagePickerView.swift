@@ -1,15 +1,15 @@
+#if os(iOS)
 import SwiftUI
 import PhotosUI
 
-/// Multi-image picker wrapping PHPickerViewController for selecting film negatives from the library.
 struct ImagePickerView: UIViewControllerRepresentable {
     @Binding var selectedImages: [UIImage]
     @Environment(\.dismiss) private var dismiss
     
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var config = PHPickerConfiguration()
-        config.selectionLimit = 0  // unlimited selection
         config.filter = .images
+        config.selectionLimit = 0 // 0 = unlimited
         
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = context.coordinator
@@ -30,34 +30,22 @@ struct ImagePickerView: UIViewControllerRepresentable {
         }
         
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-            guard !results.isEmpty else {
-                parent.dismiss()
-                return
-            }
+            parent.dismiss()
             
-            let itemProviders = results.map { $0.itemProvider }
+            guard !results.isEmpty else { return }
             
-            Task { @MainActor in
-                var images: [UIImage] = []
-                
-                for provider in itemProviders {
-                    guard provider.canLoadObject(ofClass: UIImage.self) else { continue }
-                    if let image = await loadImage(from: provider) {
-                        images.append(image)
+            for result in results {
+                if result.itemProvider.canLoadObject(ofClass: UIImage.self) {
+                    result.itemProvider.loadObject(ofClass: UIImage.self) { [weak self] image, error in
+                        if let image = image as? UIImage {
+                            DispatchQueue.main.async {
+                                self?.parent.selectedImages.append(image)
+                            }
+                        }
                     }
-                }
-                
-                parent.selectedImages = images
-                parent.dismiss()
-            }
-        }
-        
-        private func loadImage(from provider: NSItemProvider) async -> UIImage? {
-            await withCheckedContinuation { continuation in
-                provider.loadObject(ofClass: UIImage.self) { object, _ in
-                    continuation.resume(returning: object as? UIImage)
                 }
             }
         }
     }
 }
+#endif

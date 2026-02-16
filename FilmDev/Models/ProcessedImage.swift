@@ -1,5 +1,9 @@
 import SwiftUI
-import CoreImage
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Represents a single film negative that has been processed into a positive image.
 /// Stores intermediate results so the user can re-edit crop or levels.
@@ -7,7 +11,7 @@ struct ProcessedImage: Identifiable {
     let id = UUID()
     
     /// Original captured/imported image (orientation-normalized).
-    let originalImage: UIImage
+    let originalImage: PlatformImage
     
     /// Auto-detected crop quad from Vision (nil if no rectangle found).
     let detectedQuad: Quad?
@@ -16,7 +20,7 @@ struct ProcessedImage: Identifiable {
     var activeQuad: Quad?
     
     /// Image after perspective correction (cropped).
-    var croppedImage: UIImage
+    var croppedImage: PlatformImage
     
     /// Auto-detected shadow clip point (0–255).
     let autoShadow: Int
@@ -31,7 +35,7 @@ struct ProcessedImage: Identifiable {
     var customHighlight: Int?
     
     /// Final processed image.
-    var processedImage: UIImage
+    var processedImage: PlatformImage
     
     let dateProcessed: Date = Date()
     
@@ -53,31 +57,10 @@ struct ProcessedImage: Identifiable {
     var effectiveQuad: Quad { activeQuad ?? .fullFrame }
     
     /// Returns the processed image with the current rotation applied.
-    var displayImage: UIImage {
+    var displayImage: PlatformImage {
         guard rotationSteps % 4 != 0 else { return processedImage }
-        
-        let radians = CGFloat(rotationSteps) * (.pi / 2)
-        let size = processedImage.size
-        
-        // Calculate the new bounding size after rotation
-        let rotatedSize: CGSize
-        if rotationSteps % 2 == 1 {
-            rotatedSize = CGSize(width: size.height, height: size.width)
-        } else {
-            rotatedSize = size
-        }
-        
-        let renderer = UIGraphicsImageRenderer(size: rotatedSize)
-        return renderer.image { ctx in
-            ctx.cgContext.translateBy(x: rotatedSize.width / 2, y: rotatedSize.height / 2)
-            ctx.cgContext.rotate(by: radians)
-            processedImage.draw(in: CGRect(
-                x: -size.width / 2,
-                y: -size.height / 2,
-                width: size.width,
-                height: size.height
-            ))
-        }
+        let degrees = CGFloat(rotationSteps) * 90.0
+        return processedImage.rotated(by: degrees)
     }
     
     /// Rotates the image 90° clockwise.

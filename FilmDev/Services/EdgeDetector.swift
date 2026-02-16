@@ -1,4 +1,9 @@
+import SwiftUI
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 import Vision
 import CoreImage
 
@@ -10,7 +15,7 @@ final class EdgeDetector {
     
     /// Detects the largest rectangle in the image, returning a normalized Quad.
     /// Returns nil if no confident rectangle is found.
-    static func detect(_ image: UIImage) async -> Quad? {
+    static func detect(_ image: PlatformImage) async -> Quad? {
         let normalised = image.normalised()
         guard let cgImage = normalised.cgImage else { return nil }
         
@@ -41,7 +46,7 @@ final class EdgeDetector {
     // MARK: - Cropping
     
     /// Applies perspective correction using the given quad, producing a cropped result.
-    static func crop(_ image: UIImage, quad: Quad) -> UIImage {
+    static func crop(_ image: PlatformImage, quad: Quad) -> PlatformImage {
         let normalised = image.normalised()
         guard let cgImage = normalised.cgImage else { return normalised }
         
@@ -61,32 +66,15 @@ final class EdgeDetector {
         let context = CIContext()
         guard let outputCG = context.createCGImage(outputCI, from: outputCI.extent) else { return normalised }
         
-        return UIImage(cgImage: outputCG)
+        return PlatformImage(cgImage: outputCG)
     }
     
     // MARK: - Convenience (backward compat)
     
     /// Detects and crops in one shot. Falls back to returning the original image.
-    static func detectAndCrop(_ image: UIImage) async -> UIImage {
+    static func detectAndCrop(_ image: PlatformImage) async -> PlatformImage {
         let normalised = image.normalised()
         guard let quad = await detect(normalised) else { return normalised }
         return crop(normalised, quad: quad)
-    }
-}
-
-// MARK: - UIImage Orientation Normalisation
-
-extension UIImage {
-    /// Returns a copy of the image with EXIF orientation baked into the pixel data.
-    /// This ensures Vision, Core Image, and CGImage all see consistent coordinates.
-    func normalised() -> UIImage {
-        guard imageOrientation != .up else { return self }
-        
-        UIGraphicsBeginImageContextWithOptions(size, false, scale)
-        draw(in: CGRect(origin: .zero, size: size))
-        let normalised = UIGraphicsGetImageFromCurrentImageContext()
-        UIGraphicsEndImageContext()
-        
-        return normalised ?? self
     }
 }

@@ -1,4 +1,5 @@
-import UIKit
+import Foundation
+import CoreGraphics
 import Vision
 
 /// Represents a quadrilateral region defined by four corner points.

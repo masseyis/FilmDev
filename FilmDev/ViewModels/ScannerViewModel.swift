@@ -1,5 +1,10 @@
 import SwiftUI
 import Photos
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Main view model that orchestrates the full processing pipeline:
 /// image input → edge detection → crop → invert → auto-levels → preview → export.
@@ -24,7 +29,7 @@ final class ScannerViewModel {
     // MARK: - Processing
     
     /// Processes one or more raw negative images through the full pipeline.
-    func processImages(_ images: [UIImage]) {
+    func processImages(_ images: [PlatformImage]) {
         guard !images.isEmpty else { return }
         
         isProcessing = true
@@ -48,7 +53,7 @@ final class ScannerViewModel {
                 
                 // Step 3: Perspective-correct crop
                 processingStepDescription = "Cropping…"
-                let cropped: UIImage
+                let cropped: PlatformImage
                 if let quad = detectedQuad {
                     cropped = EdgeDetector.crop(normalised, quad: quad)
                 } else {
@@ -97,7 +102,7 @@ final class ScannerViewModel {
         let effectiveHighlight = highlight ?? item.effectiveHighlight
         
         // Re-crop if quad changed
-        let cropped: UIImage
+        let cropped: PlatformImage
         if let q = activeQuad {
             cropped = EdgeDetector.crop(item.originalImage, quad: q)
         } else {
@@ -131,47 +136,29 @@ final class ScannerViewModel {
     
     // MARK: - Export
     
-    /// Saves a single processed image to the camera roll.
+    /// Saves a single processed image.
     func saveToPhotos(_ processedImage: ProcessedImage) {
-        let imageToSave = processedImage.displayImage
-        let imageId = processedImage.id
-        
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-            guard status == .authorized || status == .limited else {
-                Task { @MainActor [weak self] in
-                    self?.errorMessage = "Photo library access denied. Please enable in Settings."
-                    self?.showError = true
-                }
-                return
-            }
-            
-            PHPhotoLibrary.shared().performChanges {
-                let request = PHAssetChangeRequest.creationRequestForAsset(from: imageToSave)
-                request.creationDate = Date()
-            } completionHandler: { success, error in
-                Task { @MainActor [weak self] in
-                    if success {
-                        if let idx = self?.processedImages.firstIndex(where: { $0.id == imageId }) {
-                            self?.processedImages[idx].isSaved = true
-                        }
-                        self?.saveSuccessCount = 1
-                        self?.showSaveSuccess = true
-                    } else {
-                        self?.errorMessage = error?.localizedDescription ?? "Failed to save image."
-                        self?.showError = true
-                    }
-                }
-            }
-        }
+        #if os(iOS)
+        saveToPhotosLibrary([processedImage])
+        #else
+        saveToDisk([processedImage])
+        #endif
     }
     
-    /// Saves all processed images to the camera roll.
+    /// Saves all processed images.
     func saveAllToPhotos() {
-        let unsaved = processedImages.filter { !$0.isSaved }
-        guard !unsaved.isEmpty else { return }
-        
-        let imagesToSave = unsaved.map { ($0.id, $0.displayImage) }
-        let unsavedCount = unsaved.count
+        #if os(iOS)
+        saveToPhotosLibrary(processedImages.filter { !$0.isSaved })
+        #else
+        saveToDisk(processedImages.filter { !$0.isSaved })
+        #endif
+    }
+    
+    #if os(iOS)
+    private func saveToPhotosLibrary(_ images: [ProcessedImage]) {
+        guard !images.isEmpty else { return }
+        let imagesToSave = images.map { ($0.id, $0.displayImage) }
+        let count = images.count
         
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
@@ -190,10 +177,12 @@ final class ScannerViewModel {
             } completionHandler: { success, error in
                 Task { @MainActor [weak self] in
                     if success {
-                        for i in 0..<(self?.processedImages.count ?? 0) {
-                            self?.processedImages[i].isSaved = true
+                        for item in images {
+                            if let idx = self?.processedImages.firstIndex(where: { $0.id == item.id }) {
+                                self?.processedImages[idx].isSaved = true
+                            }
                         }
-                        self?.saveSuccessCount = unsavedCount
+                        self?.saveSuccessCount = count
                         self?.showSaveSuccess = true
                     } else {
                         self?.errorMessage = error?.localizedDescription ?? "Failed to save images."
@@ -203,6 +192,43 @@ final class ScannerViewModel {
             }
         }
     }
+    #else
+    private func saveToDisk(_ images: [ProcessedImage]) {
+        // Simple "Save to Downloads" for now, or we can use NSOpenPanel in the View
+        // For macOS, typically the View handles the Save dialog.
+        // Or we can save to Pictures/FilmDev folder.
+        
+        let fileManager = FileManager.default
+        guard let picturesURL = fileManager.urls(for: .picturesDirectory, in: .userDomainMask).first else { return }
+        let saveURL = picturesURL.appendingPathComponent("FilmDev Output")
+        
+        do {
+            try fileManager.createDirectory(at: saveURL, withIntermediateDirectories: true)
+            
+            for item in images {
+                let filename = "FilmDev_\(Int(Date().timeIntervalSince1970))_\(item.id.uuidString.prefix(4)).jpg"
+                let fileURL = saveURL.appendingPathComponent(filename)
+                
+                if let tiffData = item.displayImage.tiffRepresentation,
+                   let bitmap = NSBitmapImageRep(data: tiffData),
+                   let jpegData = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.9]) {
+                    try jpegData.write(to: fileURL)
+                    
+                    if let idx = processedImages.firstIndex(where: { $0.id == item.id }) {
+                        processedImages[idx].isSaved = true
+                    }
+                }
+            }
+            
+            saveSuccessCount = images.count
+            showSaveSuccess = true
+            
+        } catch {
+            errorMessage = "Failed to save to Pictures folder: \(error.localizedDescription)"
+            showError = true
+        }
+    }
+    #endif
     
     /// Resets state for a new scanning session.
     func reset() {

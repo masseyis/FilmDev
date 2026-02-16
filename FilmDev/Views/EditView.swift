@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Two-step editor for adjusting crop and levels on a single processed image.
 /// Step 1: Interactive quad crop adjustment.
@@ -12,11 +17,11 @@ struct EditView: View {
     @State private var editQuad: Quad = .fullFrame
     @State private var editShadow: Double = 0
     @State private var editHighlight: Double = 255
-    @State private var previewImage: UIImage?
+    @State private var previewImage: PlatformImage?
     @State private var isProcessing = false
     
     /// The cropped image for the current quad — cached to avoid re-cropping on every slider move.
-    @State private var cachedCrop: UIImage?
+    @State private var cachedCrop: PlatformImage?
     
     /// Task handle for cancelling in-flight preview renders.
     @State private var previewTask: Task<Void, Never>?
@@ -52,20 +57,24 @@ struct EditView: View {
                     }
                 }
             }
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Text(currentStep == 0 ? "Adjust Crop" : "Adjust Levels")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
                 }
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .cancellationAction) { // iOS: topBarLeading; macOS: cancellationAction
                     Button("Cancel") { dismiss() }
                         .foregroundStyle(.white.opacity(0.7))
                 }
             }
+            #if os(iOS)
             .toolbarBackground(Color(red: 0.06, green: 0.06, blue: 0.10), for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
+            #endif
         }
         .onAppear {
             guard let item else { return }
@@ -115,7 +124,7 @@ struct EditView: View {
                 )
                 
                 ZStack {
-                    Image(uiImage: item.originalImage)
+                    Image(platformImage: item.originalImage)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(width: fitSize.width, height: fitSize.height)
@@ -145,6 +154,7 @@ struct EditView: View {
                 }
                 .foregroundStyle(.yellow.opacity(0.8))
             }
+            .buttonStyle(.plain)
             .padding(.bottom, 4)
         }
     }
@@ -155,7 +165,7 @@ struct EditView: View {
         VStack(spacing: 16) {
             // Preview image
             if let preview = previewImage {
-                Image(uiImage: preview)
+                Image(platformImage: preview)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -214,6 +224,7 @@ struct EditView: View {
                     }
                     .foregroundStyle(.yellow.opacity(0.8))
                 }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 4)
@@ -244,6 +255,7 @@ struct EditView: View {
                                 .fill(Color.white.opacity(0.08))
                         )
                     }
+                    .buttonStyle(.plain)
                 }
                 
                 Button {
@@ -283,6 +295,7 @@ struct EditView: View {
                             )
                     )
                 }
+                .buttonStyle(.plain)
                 .disabled(isProcessing)
             }
             .padding(.horizontal, 20)

@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Landing screen with premium dark-theme aesthetic and two primary actions:
 /// capture with camera or choose from photo library.
@@ -6,8 +11,9 @@ struct HomeView: View {
     @State private var viewModel = ScannerViewModel()
     @State private var showCamera = false
     @State private var showPicker = false
-    @State private var capturedImage: UIImage?
-    @State private var selectedImages: [UIImage] = []
+    @State private var showFileImporter = false
+    @State private var capturedImage: PlatformImage?
+    @State private var selectedImages: [PlatformImage] = []
     
     var body: some View {
         NavigationStack {
@@ -91,7 +97,11 @@ struct HomeView: View {
                                 Color(red: 0.45, green: 0.50, blue: 0.75)
                             ]
                         ) {
+                            #if os(iOS)
                             showPicker = true
+                            #else
+                            showFileImporter = true
+                            #endif
                         }
                     }
                     .padding(.horizontal, 24)
@@ -101,7 +111,11 @@ struct HomeView: View {
                     // Ko-fi support link
                     Button {
                         if let url = URL(string: "https://ko-fi.com/masseyis") {
+                            #if os(iOS)
                             UIApplication.shared.open(url)
+                            #else
+                            NSWorkspace.shared.open(url)
+                            #endif
                         }
                     } label: {
                         HStack(spacing: 6) {
@@ -112,17 +126,51 @@ struct HomeView: View {
                         }
                         .foregroundStyle(Color.white.opacity(0.35))
                     }
+                    .buttonStyle(.plain)
                     .padding(.bottom, 24)
                 }
             }
             .navigationDestination(isPresented: $viewModel.showingResults) {
                 ResultView(viewModel: viewModel)
             }
+            #if os(iOS)
             .fullScreenCover(isPresented: $showCamera) {
                 CameraView(capturedImage: $capturedImage)
             }
             .sheet(isPresented: $showPicker) {
                 ImagePickerView(selectedImages: $selectedImages)
+            }
+            #else
+            .sheet(isPresented: $showCamera) {
+                CameraView(capturedImage: $capturedImage)
+                    .frame(minWidth: 500, minHeight: 400) // Minimum size for camera window
+            }
+            #endif
+            .fileImporter(
+                isPresented: $showFileImporter,
+                allowedContentTypes: [.image],
+                allowsMultipleSelection: true
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    let images = urls.compactMap { url -> PlatformImage? in
+                        guard url.startAccessingSecurityScopedResource() else { return nil }
+                        defer { url.stopAccessingSecurityScopedResource() }
+                        #if os(macOS)
+                        return NSImage(contentsOf: url)
+                        #else
+                        if let data = try? Data(contentsOf: url) {
+                            return UIImage(data: data)
+                        }
+                        return nil
+                        #endif
+                    }
+                    if !images.isEmpty {
+                        viewModel.processImages(images)
+                    }
+                case .failure(let error):
+                    print("File import failed: \(error.localizedDescription)")
+                }
             }
             .overlay {
                 if viewModel.isProcessing {

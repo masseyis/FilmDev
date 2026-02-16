@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Results gallery showing processed positive images with before/after comparison
 /// and export controls.
@@ -18,6 +23,9 @@ struct ResultView: View {
             VStack(spacing: 0) {
                 // Image viewer
                 if !viewModel.processedImages.isEmpty {
+                    
+                    #if os(iOS)
+                    // iOS: Page TabView
                     TabView(selection: $selectedIndex) {
                         ForEach(Array(viewModel.processedImages.enumerated()), id: \.element.id) { index, item in
                             imageCard(item: item)
@@ -26,9 +34,57 @@ struct ResultView: View {
                     }
                     .tabViewStyle(.page(indexDisplayMode: viewModel.processedImages.count > 1 ? .automatic : .never))
                     .frame(maxHeight: .infinity)
+                    #else
+                    // macOS: Simple Carousel
+                    ZStack {
+                        if let item = viewModel.processedImages[safe: selectedIndex] {
+                            imageCard(item: item)
+                                .transition(.opacity)
+                                .id(item.id) // Force redraw/transition on change
+                        }
+                        
+                        // Navigation Arrows
+                        if viewModel.processedImages.count > 1 {
+                            HStack {
+                                Button {
+                                    withAnimation {
+                                        selectedIndex = max(0, selectedIndex - 1)
+                                    }
+                                } label: {
+                                    Image(systemName: "chevron.left")
+                                        .font(.system(size: 24, weight: .bold))
+                                        .foregroundStyle(.white.opacity(0.5))
+                                        .padding(20)
+                                        .background(Circle().fill(.black.opacity(0.3)))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(selectedIndex == 0)
+                                .opacity(selectedIndex == 0 ? 0 : 1)
+                                
+                                Spacer()
+                                
+                                Button {
+                                    withAnimation {
+                                        selectedIndex = min(viewModel.processedImages.count - 1, selectedIndex + 1)
+                                    }
+                                } label: {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 24, weight: .bold))
+                                        .foregroundStyle(.white.opacity(0.5))
+                                        .padding(20)
+                                        .background(Circle().fill(.black.opacity(0.3)))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(selectedIndex == viewModel.processedImages.count - 1)
+                                .opacity(selectedIndex == viewModel.processedImages.count - 1 ? 0 : 1)
+                            }
+                            .padding(.horizontal, 20)
+                        }
+                    }
+                    .frame(maxHeight: .infinity)
+                    #endif
                     
-                    // Compare toggle — placed OUTSIDE the TabView so it doesn't
-                    // sit under the page indicator dots.
+                    // Compare toggle — placed OUTSIDE the viewer
                     compareToggle
                         .padding(.bottom, 8)
                     
@@ -37,7 +93,9 @@ struct ResultView: View {
                 }
             }
         }
+        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 2) {
@@ -53,17 +111,20 @@ struct ResultView: View {
                 }
             }
             
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .primaryAction) {
                 Button("Done") {
                     viewModel.reset()
                     dismiss()
                 }
                 .foregroundStyle(Color(red: 0.95, green: 0.75, blue: 0.55))
                 .fontWeight(.semibold)
+                .buttonStyle(.plain)
             }
         }
+        #if os(iOS)
         .toolbarBackground(Color(red: 0.06, green: 0.06, blue: 0.10), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+        #endif
         .alert("Error", isPresented: $viewModel.showError) {
             Button("OK") {}
         } message: {
@@ -71,13 +132,22 @@ struct ResultView: View {
         }
         .sheet(isPresented: $showEdit) {
             EditView(viewModel: viewModel, imageIndex: selectedIndex)
+            #if os(macOS)
+                .frame(minWidth: 1000, minHeight: 800)
+            #endif
         }
         .alert("Saved", isPresented: $viewModel.showSaveSuccess) {
             Button("OK") {}
         } message: {
+            #if os(iOS)
             Text(viewModel.saveSuccessCount == 1
                  ? "Image saved to your camera roll."
                  : "\(viewModel.saveSuccessCount) images saved to your camera roll.")
+            #else
+            Text(viewModel.saveSuccessCount == 1
+                 ? "Image saved to Pictures folder."
+                 : "\(viewModel.saveSuccessCount) images saved to Pictures folder.")
+            #endif
         }
     }
     
@@ -86,7 +156,7 @@ struct ResultView: View {
     private func imageCard(item: ProcessedImage) -> some View {
         ZStack {
             // Processed image (or original when toggled)
-            Image(uiImage: showOriginal ? item.originalImage : item.displayImage)
+            Image(platformImage: showOriginal ? item.originalImage : item.displayImage)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -155,6 +225,7 @@ struct ResultView: View {
                     )
             )
         }
+        .buttonStyle(.plain)
     }
     
     // MARK: - Control Bar
@@ -164,8 +235,8 @@ struct ResultView: View {
             Divider()
                 .overlay(Color.white.opacity(0.1))
             
-            // Rotate button
             HStack(spacing: 12) {
+                // Rotate
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         if viewModel.processedImages.indices.contains(selectedIndex) {
@@ -191,7 +262,9 @@ struct ResultView: View {
                             )
                     )
                 }
+                .buttonStyle(.plain)
                 
+                // Edit
                 Button {
                     showEdit = true
                 } label: {
@@ -213,6 +286,7 @@ struct ResultView: View {
                             )
                     )
                 }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 20)
             
@@ -241,6 +315,7 @@ struct ResultView: View {
                                   : Color.white.opacity(0.08))
                     )
                 }
+                .buttonStyle(.plain)
                 .disabled(currentItem?.isSaved == true)
                 
                 // Save all (only show for multi-image)
@@ -275,6 +350,7 @@ struct ResultView: View {
                                 )
                         )
                     }
+                    .buttonStyle(.plain)
                     .disabled(allSaved)
                 }
             }

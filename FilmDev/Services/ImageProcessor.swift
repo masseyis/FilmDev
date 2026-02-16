@@ -1,4 +1,9 @@
+import SwiftUI
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import Accelerate
@@ -31,7 +36,7 @@ final class ImageProcessor {
     
     /// Computes the auto-detected shadow and highlight clip points (0–255).
     /// Operates in the pixel domain on an already-inverted grayscale image.
-    static func computeLevels(_ image: UIImage) -> (shadow: Int, highlight: Int) {
+    static func computeLevels(_ image: PlatformImage) -> (shadow: Int, highlight: Int) {
         guard let cgInput = image.cgImage else { return (0, 255) }
         
         let width = cgInput.width
@@ -93,13 +98,13 @@ final class ImageProcessor {
     // MARK: - Public API
     
     /// Full processing pipeline with auto-detected levels.
-    static func processNegative(_ image: UIImage, stepCallback: ((ProcessingStep) -> Void)? = nil) -> UIImage {
+    static func processNegative(_ image: PlatformImage, stepCallback: ((ProcessingStep) -> Void)? = nil) -> PlatformImage {
         let levels = computeLevels(image)
         return processNegative(image, shadow: levels.shadow, highlight: levels.highlight, stepCallback: stepCallback)
     }
     
     /// Processing pipeline with custom shadow/highlight clip points.
-    static func processNegative(_ image: UIImage, shadow: Int, highlight: Int, stepCallback: ((ProcessingStep) -> Void)? = nil) -> UIImage {
+    static func processNegative(_ image: PlatformImage, shadow: Int, highlight: Int, stepCallback: ((ProcessingStep) -> Void)? = nil) -> PlatformImage {
         guard let cgInput = image.cgImage else { return image }
         
         stepCallback?(.inversion)
@@ -144,7 +149,7 @@ final class ImageProcessor {
                 space: colorSpace,
                 bitmapInfo: CGImageAlphaInfo.none.rawValue
             )?.makeImage() else { return image }
-            return UIImage(cgImage: output)
+            return PlatformImage(cgImage: output)
         }
         
         let shadowD = Double(shadowBin)
@@ -171,7 +176,7 @@ final class ImageProcessor {
             return image
         }
         
-        return UIImage(cgImage: outputCG)
+        return PlatformImage(cgImage: outputCG)
     }
 }
 
