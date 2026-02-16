@@ -27,16 +27,83 @@ final class ImageProcessor {
         case rendering = "Rendering…"
     }
     
+    // MARK: - Level Computation
+    
+    /// Computes the auto-detected shadow and highlight clip points (0–255).
+    /// Operates in the pixel domain on an already-inverted grayscale image.
+    static func computeLevels(_ image: UIImage) -> (shadow: Int, highlight: Int) {
+        guard let cgInput = image.cgImage else { return (0, 255) }
+        
+        let width = cgInput.width
+        let height = cgInput.height
+        let totalPixels = width * height
+        
+        let colorSpace = CGColorSpaceCreateDeviceGray()
+        var pixels = [UInt8](repeating: 0, count: totalPixels)
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else { return (0, 255) }
+        
+        ctx.draw(cgInput, in: CGRect(x: 0, y: 0, width: width, height: height))
+        
+        // Invert first (we're computing levels on the inverted image)
+        for i in 0..<totalPixels {
+            pixels[i] = 255 - pixels[i]
+        }
+        
+        // Build histogram
+        var histogram = [Int](repeating: 0, count: 256)
+        for pixel in pixels {
+            histogram[Int(pixel)] += 1
+        }
+        
+        // Shadow (5th percentile)
+        let shadowThreshold = Int(Double(totalPixels) * shadowPercentile)
+        var cumulative = 0
+        var shadowBin = 0
+        for i in 0..<256 {
+            cumulative += histogram[i]
+            if cumulative >= shadowThreshold {
+                shadowBin = i
+                break
+            }
+        }
+        
+        // Highlight (99.5th percentile)
+        let highlightThreshold = Int(Double(totalPixels) * highlightPercentile)
+        cumulative = 0
+        var highlightBin = 255
+        for i in 0..<256 {
+            cumulative += histogram[i]
+            if cumulative >= highlightThreshold {
+                highlightBin = i
+                break
+            }
+        }
+        
+        return (shadow: shadowBin, highlight: highlightBin)
+    }
+    
     // MARK: - Public API
     
-    /// Full processing pipeline with optional progress callback.
+    /// Full processing pipeline with auto-detected levels.
     static func processNegative(_ image: UIImage, stepCallback: ((ProcessingStep) -> Void)? = nil) -> UIImage {
+        let levels = computeLevels(image)
+        return processNegative(image, shadow: levels.shadow, highlight: levels.highlight, stepCallback: stepCallback)
+    }
+    
+    /// Processing pipeline with custom shadow/highlight clip points.
+    static func processNegative(_ image: UIImage, shadow: Int, highlight: Int, stepCallback: ((ProcessingStep) -> Void)? = nil) -> UIImage {
         guard let cgInput = image.cgImage else { return image }
         
         stepCallback?(.inversion)
         
-        // Do ALL processing in the pixel domain to avoid CIImage color space issues.
-        // Step 1: Render to 8-bit grayscale
         let width = cgInput.width
         let height = cgInput.height
         let totalPixels = width * height
@@ -55,48 +122,18 @@ final class ImageProcessor {
         
         ctx.draw(cgInput, in: CGRect(x: 0, y: 0, width: width, height: height))
         
-        // Step 2: Invert (255 - pixel), exactly like Python's cv2.bitwise_not
+        // Invert (255 - pixel)
         for i in 0..<totalPixels {
             pixels[i] = 255 - pixels[i]
         }
         
         stepCallback?(.autoLevels)
         
-        // Step 3: Compute histogram and percentiles
-        var histogram = [Int](repeating: 0, count: 256)
-        for pixel in pixels {
-            histogram[Int(pixel)] += 1
-        }
+        let shadowBin = shadow
+        let highlightBin = highlight
         
-        // Find shadow (5th percentile)
-        let shadowThreshold = Int(Double(totalPixels) * shadowPercentile)
-        var cumulative = 0
-        var shadowBin = 0
-        for i in 0..<256 {
-            cumulative += histogram[i]
-            if cumulative >= shadowThreshold {
-                shadowBin = i
-                break
-            }
-        }
-        
-        // Find highlight (99.5th percentile)
-        let highlightThreshold = Int(Double(totalPixels) * highlightPercentile)
-        cumulative = 0
-        var highlightBin = 255
-        for i in 0..<256 {
-            cumulative += histogram[i]
-            if cumulative >= highlightThreshold {
-                highlightBin = i
-                break
-            }
-        }
-        
-        // Step 4: Linear remap — exactly like Python:
-        //   result = (pixel - shadow) / (highlight - shadow)
-        //   result = clip(result, 0, 1) * 255
+        // Linear remap
         guard highlightBin > shadowBin else {
-            // Degenerate range — return inverted image as-is
             stepCallback?(.rendering)
             guard let output = CGContext(
                 data: &pixels,
@@ -110,19 +147,18 @@ final class ImageProcessor {
             return UIImage(cgImage: output)
         }
         
-        let shadow = Double(shadowBin)
-        let highlight = Double(highlightBin)
-        let range = highlight - shadow
+        let shadowD = Double(shadowBin)
+        let highlightD = Double(highlightBin)
+        let range = highlightD - shadowD
         
         for i in 0..<totalPixels {
             let value = Double(pixels[i])
-            let mapped = ((value - shadow) / range).clamped(to: 0.0...1.0)
+            let mapped = ((value - shadowD) / range).clamped(to: 0.0...1.0)
             pixels[i] = UInt8(mapped * 255.0)
         }
         
         stepCallback?(.rendering)
         
-        // Step 5: Create output CGImage from the processed pixel buffer
         guard let outputCtx = CGContext(
             data: &pixels,
             width: width,

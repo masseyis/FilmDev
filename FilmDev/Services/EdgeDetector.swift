@@ -6,14 +6,13 @@ import CoreImage
 /// an axis-aligned, cropped result.
 final class EdgeDetector {
     
-    /// Detects the largest rectangle in the given image, applies perspective correction,
-    /// and returns the cropped result. Falls back to returning the original image if no
-    /// confident rectangle is found.
-    static func detectAndCrop(_ image: UIImage) async -> UIImage {
-        // IMPORTANT: Normalise EXIF orientation first — iPhone photos often have
-        // orientation metadata that would cause Vision to detect in wrong coordinates.
+    // MARK: - Detection
+    
+    /// Detects the largest rectangle in the image, returning a normalized Quad.
+    /// Returns nil if no confident rectangle is found.
+    static func detect(_ image: UIImage) async -> Quad? {
         let normalised = image.normalised()
-        guard let cgImage = normalised.cgImage else { return normalised }
+        guard let cgImage = normalised.cgImage else { return nil }
         
         let request = VNDetectRectanglesRequest()
         request.maximumObservations = 1
@@ -28,54 +27,50 @@ final class EdgeDetector {
             try handler.perform([request])
         } catch {
             print("EdgeDetector: Vision request failed — \(error.localizedDescription)")
-            return normalised
+            return nil
         }
         
         guard let observation = request.results?.first else {
-            print("EdgeDetector: No rectangle detected, returning original image")
-            return normalised
+            print("EdgeDetector: No rectangle detected")
+            return nil
         }
         
-        return perspectiveCorrect(cgImage: cgImage, observation: observation) ?? normalised
+        return Quad(observation: observation)
     }
     
-    /// Applies a perspective correction transform based on the detected rectangle corners,
-    /// producing a de-skewed, axis-aligned crop.
-    private static func perspectiveCorrect(cgImage: CGImage, observation: VNRectangleObservation) -> UIImage? {
+    // MARK: - Cropping
+    
+    /// Applies perspective correction using the given quad, producing a cropped result.
+    static func crop(_ image: UIImage, quad: Quad) -> UIImage {
+        let normalised = image.normalised()
+        guard let cgImage = normalised.cgImage else { return normalised }
+        
         let ciImage = CIImage(cgImage: cgImage)
         let imageSize = ciImage.extent.size
+        let px = quad.pixelCoordinates(for: imageSize)
         
-        // Vision coordinates are normalized (0…1) with origin at bottom-left — convert to pixel coords
-        let topLeft = CGPoint(
-            x: observation.topLeft.x * imageSize.width,
-            y: observation.topLeft.y * imageSize.height
-        )
-        let topRight = CGPoint(
-            x: observation.topRight.x * imageSize.width,
-            y: observation.topRight.y * imageSize.height
-        )
-        let bottomLeft = CGPoint(
-            x: observation.bottomLeft.x * imageSize.width,
-            y: observation.bottomLeft.y * imageSize.height
-        )
-        let bottomRight = CGPoint(
-            x: observation.bottomRight.x * imageSize.width,
-            y: observation.bottomRight.y * imageSize.height
-        )
-        
-        guard let filter = CIFilter(name: "CIPerspectiveCorrection") else { return nil }
+        guard let filter = CIFilter(name: "CIPerspectiveCorrection") else { return normalised }
         filter.setValue(ciImage, forKey: kCIInputImageKey)
-        filter.setValue(CIVector(cgPoint: topLeft), forKey: "inputTopLeft")
-        filter.setValue(CIVector(cgPoint: topRight), forKey: "inputTopRight")
-        filter.setValue(CIVector(cgPoint: bottomLeft), forKey: "inputBottomLeft")
-        filter.setValue(CIVector(cgPoint: bottomRight), forKey: "inputBottomRight")
+        filter.setValue(CIVector(cgPoint: px.topLeft), forKey: "inputTopLeft")
+        filter.setValue(CIVector(cgPoint: px.topRight), forKey: "inputTopRight")
+        filter.setValue(CIVector(cgPoint: px.bottomLeft), forKey: "inputBottomLeft")
+        filter.setValue(CIVector(cgPoint: px.bottomRight), forKey: "inputBottomRight")
         
-        guard let outputCI = filter.outputImage else { return nil }
+        guard let outputCI = filter.outputImage else { return normalised }
         
         let context = CIContext()
-        guard let outputCG = context.createCGImage(outputCI, from: outputCI.extent) else { return nil }
+        guard let outputCG = context.createCGImage(outputCI, from: outputCI.extent) else { return normalised }
         
         return UIImage(cgImage: outputCG)
+    }
+    
+    // MARK: - Convenience (backward compat)
+    
+    /// Detects and crops in one shot. Falls back to returning the original image.
+    static func detectAndCrop(_ image: UIImage) async -> UIImage {
+        let normalised = image.normalised()
+        guard let quad = await detect(normalised) else { return normalised }
+        return crop(normalised, quad: quad)
     }
 }
 

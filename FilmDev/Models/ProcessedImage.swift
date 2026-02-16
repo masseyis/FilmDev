@@ -2,10 +2,37 @@ import SwiftUI
 import CoreImage
 
 /// Represents a single film negative that has been processed into a positive image.
+/// Stores intermediate results so the user can re-edit crop or levels.
 struct ProcessedImage: Identifiable {
     let id = UUID()
+    
+    /// Original captured/imported image (orientation-normalized).
     let originalImage: UIImage
-    let processedImage: UIImage
+    
+    /// Auto-detected crop quad from Vision (nil if no rectangle found).
+    let detectedQuad: Quad?
+    
+    /// Currently active crop quad (starts as detectedQuad, user can adjust).
+    var activeQuad: Quad?
+    
+    /// Image after perspective correction (cropped).
+    var croppedImage: UIImage
+    
+    /// Auto-detected shadow clip point (0–255).
+    let autoShadow: Int
+    
+    /// Auto-detected highlight clip point (0–255).
+    let autoHighlight: Int
+    
+    /// User-adjusted shadow clip (nil = use auto).
+    var customShadow: Int?
+    
+    /// User-adjusted highlight clip (nil = use auto).
+    var customHighlight: Int?
+    
+    /// Final processed image.
+    var processedImage: UIImage
+    
     let dateProcessed: Date = Date()
     
     /// Whether this image has been saved to the camera roll.
@@ -13,6 +40,17 @@ struct ProcessedImage: Identifiable {
     
     /// Current rotation in 90° increments (0, 1, 2, 3 = 0°, 90°, 180°, 270°).
     var rotationSteps: Int = 0
+    
+    // MARK: - Computed Properties
+    
+    /// The effective shadow clip value (custom or auto).
+    var effectiveShadow: Int { customShadow ?? autoShadow }
+    
+    /// The effective highlight clip value (custom or auto).
+    var effectiveHighlight: Int { customHighlight ?? autoHighlight }
+    
+    /// The effective crop quad (active or full frame fallback).
+    var effectiveQuad: Quad { activeQuad ?? .fullFrame }
     
     /// Returns the processed image with the current rotation applied.
     var displayImage: UIImage {

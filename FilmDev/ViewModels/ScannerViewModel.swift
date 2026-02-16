@@ -40,17 +40,40 @@ final class ScannerViewModel {
                 processingProgress = Double(index) / Double(images.count)
                 processingStepDescription = "Detecting edges…"
                 
-                // Step 1: Edge detection (runs off main actor)
-                let cropped = await EdgeDetector.detectAndCrop(image)
+                // Step 1: Normalize orientation
+                let normalised = image.normalised()
                 
-                // Step 2: Process negative (CPU-bound, run off main)
+                // Step 2: Detect quad
+                let detectedQuad = await EdgeDetector.detect(normalised)
+                
+                // Step 3: Perspective-correct crop
+                processingStepDescription = "Cropping…"
+                let cropped: UIImage
+                if let quad = detectedQuad {
+                    cropped = EdgeDetector.crop(normalised, quad: quad)
+                } else {
+                    cropped = normalised
+                }
+                
+                // Step 4: Compute levels
+                processingStepDescription = "Analysing levels…"
+                let levels = await Task.detached(priority: .userInitiated) {
+                    ImageProcessor.computeLevels(cropped)
+                }.value
+                
+                // Step 5: Process negative with auto levels
                 processingStepDescription = "Inverting negative…"
                 let processed = await Task.detached(priority: .userInitiated) {
-                    ImageProcessor.processNegative(cropped)
+                    ImageProcessor.processNegative(cropped, shadow: levels.shadow, highlight: levels.highlight)
                 }.value
                 
                 let result = ProcessedImage(
-                    originalImage: image,
+                    originalImage: normalised,
+                    detectedQuad: detectedQuad,
+                    activeQuad: detectedQuad,
+                    croppedImage: cropped,
+                    autoShadow: levels.shadow,
+                    autoHighlight: levels.highlight,
                     processedImage: processed
                 )
                 processedImages.append(result)
@@ -60,6 +83,50 @@ final class ScannerViewModel {
             isProcessing = false
             showingResults = true
         }
+    }
+    
+    // MARK: - Re-processing
+    
+    /// Re-processes a single image with an adjusted quad and/or levels.
+    func reprocess(at index: Int, quad: Quad?, shadow: Int?, highlight: Int?) {
+        guard processedImages.indices.contains(index) else { return }
+        
+        let item = processedImages[index]
+        let activeQuad = quad ?? item.activeQuad
+        let effectiveShadow = shadow ?? item.effectiveShadow
+        let effectiveHighlight = highlight ?? item.effectiveHighlight
+        
+        // Re-crop if quad changed
+        let cropped: UIImage
+        if let q = activeQuad {
+            cropped = EdgeDetector.crop(item.originalImage, quad: q)
+        } else {
+            cropped = item.originalImage
+        }
+        
+        // Re-compute levels if crop changed and no custom levels set
+        let finalShadow: Int
+        let finalHighlight: Int
+        if quad != nil && shadow == nil && highlight == nil {
+            // Quad changed, auto-detect new levels on new crop
+            let levels = ImageProcessor.computeLevels(cropped)
+            finalShadow = levels.shadow
+            finalHighlight = levels.highlight
+        } else {
+            finalShadow = effectiveShadow
+            finalHighlight = effectiveHighlight
+        }
+        
+        // Re-process
+        let processed = ImageProcessor.processNegative(cropped, shadow: finalShadow, highlight: finalHighlight)
+        
+        processedImages[index].activeQuad = activeQuad
+        processedImages[index].croppedImage = cropped
+        processedImages[index].customShadow = shadow
+        processedImages[index].customHighlight = highlight
+        processedImages[index].processedImage = processed
+        processedImages[index].isSaved = false
+        processedImages[index].rotationSteps = 0
     }
     
     // MARK: - Export
@@ -103,7 +170,6 @@ final class ScannerViewModel {
         let unsaved = processedImages.filter { !$0.isSaved }
         guard !unsaved.isEmpty else { return }
         
-        // Capture images before leaving main actor
         let imagesToSave = unsaved.map { ($0.id, $0.displayImage) }
         let unsavedCount = unsaved.count
         

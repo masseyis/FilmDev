@@ -6,6 +6,7 @@ struct ResultView: View {
     @Bindable var viewModel: ScannerViewModel
     @State private var selectedIndex = 0
     @State private var showOriginal = false
+    @State private var showEdit = false
     @Environment(\.dismiss) private var dismiss
     
     var body: some View {
@@ -67,6 +68,9 @@ struct ResultView: View {
             Button("OK") {}
         } message: {
             Text(viewModel.errorMessage ?? "An unknown error occurred.")
+        }
+        .sheet(isPresented: $showEdit) {
+            EditView(viewModel: viewModel, imageIndex: selectedIndex)
         }
         .alert("Saved", isPresented: $viewModel.showSaveSuccess) {
             Button("OK") {}
@@ -184,6 +188,28 @@ struct ResultView: View {
                             .overlay(
                                 RoundedRectangle(cornerRadius: 10)
                                     .stroke(Color.white.opacity(0.1), lineWidth: 1)
+                            )
+                    )
+                }
+                
+                Button {
+                    showEdit = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text("Edit")
+                            .font(.system(size: 14, weight: .medium))
+                    }
+                    .foregroundStyle(Color.yellow.opacity(0.9))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(Color.yellow.opacity(0.08))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(Color.yellow.opacity(0.15), lineWidth: 1)
                             )
                     )
                 }
